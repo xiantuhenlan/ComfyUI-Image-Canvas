@@ -1,0 +1,16 @@
+[project]
+name = "comfyui-image-canvas"
+version = "0.1.01"
+description = "Independent Image Canvas for MOSS/Krea2 and H3 image workflows"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = ["psutil"]
+
+[project.urls]
+Repository = "https://github.com/xiantuhenlan/ComfyUI-Image-Canvas"
+"Bug Tracker" = "https://github.com/xiantuhenlan/ComfyUI-Image-Canvas/issues"
+
+[tool.comfy]
+PublisherId = "xiantuhenlan"
+DisplayName = "图片画布"
