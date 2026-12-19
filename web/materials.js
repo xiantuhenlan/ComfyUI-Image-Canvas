@@ -36,7 +36,7 @@ function bindMossKrea2Materials(result) {
             const record = result.output[id];
             if (!record?.inputs) continue;
             const key = Object.hasOwn(record.inputs, "seed") ? "seed" : "noise_seed";
-            if (!Object.hasOwn(record.inputs, key)) continue;
+            if (!Object.hasOwn(record.inputs, key) || Array.isArray(record.inputs[key])) continue;
             record.inputs[key] = seed;
             const serialized = nodes.find((item) => String(item.id) === id);
             if (serialized?.widgets_values) serialized.widgets_values[key === "seed" ? 0 : 1] = seed;

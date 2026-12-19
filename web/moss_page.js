@@ -25,6 +25,7 @@ const restoreMossController = (node) => {
     node.setDirtyCanvas?.(true, true);
 };
 const makeId = () => globalThis.crypto?.randomUUID?.() || `xmjmoss_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+const imageHistoryOwners = new WeakMap();
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
 const snap32 = (value, fallback = 1024) => Math.max(32, Math.min(4096, Math.round((Number(value) || fallback) / 32) * 32));
 const aspectFor = (width, height) => {
@@ -627,6 +628,27 @@ export function createWorkbench(node) {
     const stages = stageSettings(node,state);
     if(stages) state.secondPass = stages.secondEnabled;
     let running = false;
+    // Keep pending canvas submissions tied to the live node across panel reopens.
+    // Cloned workflows can share all saved IDs, so the owner stays out of saved state.
+    if (!imageHistoryOwners.has(node)) imageHistoryOwners.set(node, makeId());
+    const historyOwner = imageHistoryOwners.get(node);
+    const historyWidget = stateWidget;
+    const serializeHistory = historyWidget?.serializeValue;
+    const serializeOwnedState = async function(...args) {
+        const raw = serializeHistory ? await serializeHistory.apply(this, args) : this.value;
+        if (running || typeof raw !== "string") return raw;
+        try {
+            const data = JSON.parse(raw);
+            if (data && Array.isArray(data.shots)) return JSON.stringify({ ...data, imageHistoryOwner: historyOwner });
+        } catch { /* Preserve invalid input for the normal validation path. */ }
+        return raw;
+    };
+    if (historyWidget) historyWidget.serializeValue = serializeOwnedState;
+    const releaseHistoryWidget = () => {
+        if (historyWidget?.serializeValue !== serializeOwnedState) return;
+        if (serializeHistory) historyWidget.serializeValue = serializeHistory;
+        else delete historyWidget.serializeValue;
+    };
     let generationInterrupted = false;
     let libraryAssets = [];
     let libraryCategories = [{ id: "character", name: "角色资产" }, { id: "scene", name: "场景资产" }, { id: "prop", name: "道具资产" }, { id: "other", name: "其他资产" }, { id: "camera", name: "运镜资产" }, { id: "blocking", name: "站位资产" }];
@@ -705,7 +727,7 @@ export function createWorkbench(node) {
             const classType = String(nodeData.class_type || "");
             if (!/(?:sampler|noise)/i.test(classType)) continue;
             for (const key of ["seed", "noise_seed", "random_seed"]) {
-                if (!Object.prototype.hasOwnProperty.call(nodeData.inputs, key)) continue;
+                if (!Object.prototype.hasOwnProperty.call(nodeData.inputs, key) || Array.isArray(nodeData.inputs[key])) continue;
                 nodeData.inputs[key] = createRandomSeed();
                 changed += 1;
             }
@@ -722,7 +744,7 @@ export function createWorkbench(node) {
                 const record = prompt[id];
                 if (!record?.inputs) continue;
                 const key = Object.hasOwn(record.inputs, "seed") ? "seed" : "noise_seed";
-                if (!Object.hasOwn(record.inputs, key)) continue;
+                if (!owned.has(id) || !Object.hasOwn(record.inputs, key) || Array.isArray(record.inputs[key])) continue;
                 record.inputs[key] = seed;
                 const serialized = graphPrompt.workflow.nodes.find((item) => String(item.id) === id);
                 if (serialized?.widgets_values) serialized.widgets_values[key === "seed" ? 0 : 1] = seed;
@@ -1066,10 +1088,21 @@ export function createWorkbench(node) {
             const uniqueRecords = [...new Map(records.map((output) => [fileRecordKey(output), output])).values()];
             if (!uniqueRecords.length) return;
 
+            let failure = "";
             try {
                 const response = await api.fetchApi("/xiantu/mj-workbench/delete-outputs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ records: uniqueRecords }) });
                 const payload = await response.json().catch(() => ({}));
-                if (!response.ok || payload.ok === false) throw new Error(payload.error || "删除输出图片失败");
+                if (!response.ok || payload.ok === false) {
+                    failure = payload.error || "删除输出图片失败";
+                    const done = new Set([...(payload.deleted || []), ...(payload.missing || [])].map(fileRecordKey));
+                    if (!done.size) throw new Error(failure);
+                    const completedKeys = new Set();
+                    for (const task of shot.images) for (const output of task.outputs || []) {
+                        const key = task.id + "::" + fileRecordKey(output);
+                        if (keys.has(key) && done.has(fileRecordKey(output))) completedKeys.add(key);
+                    }
+                    keys = completedKeys;
+                }
             } catch (error) { await workbenchAlert(String(error?.message || error), "删除失败"); return; }
             for (const task of shot.images) {
                 const removed = (Array.isArray(task.outputs) ? task.outputs : []).filter((output) => keys.has(`${task.id}::${fileRecordKey(output)}`));
@@ -1079,6 +1112,7 @@ export function createWorkbench(node) {
             }
             keys.forEach((key) => selectedOutputs.delete(key));
             syncFields(); render(); save();
+            if (failure) await workbenchAlert(failure, "部分图片删除失败");
         };
         qa("[data-output-task]").forEach((button) => button.onclick = () => { const task = shot.images.find((item) => item.id === button.dataset.outputTask); const output = task?.outputs?.[Number(button.dataset.outputIndex)]; if (!task || !output) return; shot.activeImageId = task.id; task.lastOutput = output; syncFields(); render(); save(); });
         qa("[data-output-select]").forEach((box) => box.onchange = () => { if (box.checked) selectedOutputs.add(box.dataset.outputSelect); else selectedOutputs.delete(box.dataset.outputSelect); refreshOutputSelection(); });
@@ -1094,6 +1128,18 @@ export function createWorkbench(node) {
         q("[data-output-delete-selected]").onclick = () => deleteOutputs(new Set(selectedOutputs));
         refreshOutputSelection();
         showResult();
+    };
+    const connectedOutputIds = (history, outputs) => {
+        const graph = Array.isArray(history?.prompt) ? history.prompt[2] : history?.prompt?.output || history?.prompt;
+        const connected = (id, seen = new Set()) => {
+            if (String(id) === String(node.id)) return true;
+            if (seen.has(String(id))) return false;
+            seen.add(String(id));
+            return Object.values(graph?.[id]?.inputs || {}).some(link =>
+                Array.isArray(link) && link.length === 2 && graph[String(link[0])] && connected(link[0], seen));
+        };
+        const listed = Array.isArray(history?.prompt?.[4]) ? history.prompt[4].map(String) : [];
+        return (listed.length ? listed : Object.keys(outputs || {})).filter(id => connected(id));
     };
     const outputImages = (history) => {
         const found = [];
@@ -1114,9 +1160,8 @@ export function createWorkbench(node) {
             preferredOutputIds=[...new Set([...preferredOutputIds,...(redraw.baseOutputNodeIds || []).map(String).filter(id=>outputs?.[id]),String(redraw.outputNodeId)])];
         }
         const outputNodeIds = preferredOutputIds.length ? preferredOutputIds
-            : Array.isArray(history?.prompt?.[4]) ? history.prompt[4].map(String) : [];
+            : connectedOutputIds(history, outputs);
         if (outputs && outputNodeIds.length) outputNodeIds.forEach((outputNodeId) => visit(outputs[outputNodeId], historyStage(history,outputNodeId,node),String(outputNodeId)));
-        else visit(outputs || history);
         return [...new Map(found.map((item) => [`${item.type}/${item.subfolder}/${item.name}`, item])).values()];
     };
     const queuedWorkbenchState = (record) => {
@@ -1125,16 +1170,19 @@ export function createWorkbench(node) {
         if (queuedNode?.class_type !== NODE || queuedNode.inputs?.page !== "MOSS") return null;
         try { return JSON.parse(String(queuedNode.inputs?.workbench_state || "{}")); } catch { return null; }
     };
-    const queuedHistoryTarget = (record) => {
+    const queuedHistoryTarget = (record, promptId) => {
         const queuedState = queuedWorkbenchState(record);
         if (!queuedState) return null;
         const queuedShot = (queuedState.shots || []).find((item) => item?.id === queuedState.activeShotId);
         const shot = state.shots.find((item) => item.id === queuedState.activeShotId);
         const imageTask = shot?.images?.find((item) => item.id === queuedShot?.activeImageId);
-        return imageTask ? { queuedState, queuedShot, shot, imageTask } : null;
+        if (!imageTask || !promptId) return null;
+        if (String(imageTask.lastPromptId || "") !== String(promptId)
+            && (running || queuedState.imageHistoryOwner !== historyOwner)) return null;
+        return { queuedState, queuedShot, shot, imageTask };
     };
     const ingestHistoryOutput = (record, promptId) => {
-        const target = queuedHistoryTarget(record);
+        const target = queuedHistoryTarget(record, promptId);
         const images = outputImages(record);
         if (!target || !images.length) return false;
         const { imageTask } = target;
@@ -1156,7 +1204,9 @@ export function createWorkbench(node) {
         const response = await api.fetchApi(`/history/${encodeURIComponent(promptId)}?t=${Date.now()}`);
         if (!response.ok) return false;
         const record = (await response.json())?.[promptId];
-        if (!record || String(record?.status?.status_str || "") !== "success" || !ingestHistoryOutput(record, promptId)) return false;
+        if (!record) return false;
+        if (!queuedHistoryTarget(record, promptId)) return null;
+        if (String(record?.status?.status_str || "") !== "success" || !ingestHistoryOutput(record, promptId)) return false;
         syncFields(); render(); save();
         return true;
     };
@@ -1167,7 +1217,7 @@ export function createWorkbench(node) {
         let restored = false;
         for (const [promptId, record] of entries) {
             if (String(record?.status?.status_str || "") !== "success") continue;
-            const target = queuedHistoryTarget(record);
+            const target = queuedHistoryTarget(record, promptId);
             if (!target || String(target.imageTask.lastPromptId || "") !== String(promptId)) continue;
             if (ingestHistoryOutput(record, promptId)) restored = true;
         }
@@ -1180,7 +1230,7 @@ export function createWorkbench(node) {
         if (promptHistorySyncs.has(key)) return promptHistorySyncs.get(key);
         const pending = (async () => {
             for (let attempt = 0; attempt < 40 && root.isConnected; attempt += 1) {
-                try { if (await syncPromptHistory(key)) return true; }
+                try { const synced = await syncPromptHistory(key); if (synced === null) return false; if (synced) return true; }
                 catch (error) { if (attempt === 39) console.warn("MOSS 图片生成完成后同步工作台失败", error); }
                 await new Promise((resolve) => setTimeout(resolve, 250));
             }
@@ -1612,7 +1662,7 @@ export function createWorkbench(node) {
                 let workflow, queued;
                 if (options.wash) node.__imageCanvasWash = options.wash;
                 try {
-                    workflow = prepareMJPrompt(await app.graphToPrompt(), node, "MOSS");
+                    workflow = prepareMJPrompt(await app.graphToPrompt(), node, "MOSS", { isolate: true });
                     if (!randomizeWorkflowSeeds(workflow)) console.warn("[图片素材工作台] 当前工作流未找到可随机化的采样种子输入");
                     if (generationInterrupted) throw new Error("生成已停止");
                     queued = await api.queuePrompt(0, workflow);
@@ -1717,7 +1767,7 @@ export function createWorkbench(node) {
         return generateJobs(state.shots.slice(startIndex).map((shot) => ({ shot, imageTask: activeImage(shot) })), q("[data-generate]"));
     };
     q("[data-generate-current]").onclick = () => generateJobs([{ shot: activeShot(), imageTask: activeImage() }], q("[data-generate-current]"));
-    q("[data-close]").onclick = () => { if (running) { save(); root.remove(); return; } previewResizeObserver.disconnect(); api.removeEventListener?.("progress", onSamplingProgress); api.removeEventListener?.("execution_success", onExecutionSuccess); api.removeEventListener?.("executed", onExecutionSuccess); api.removeEventListener?.("execution_interrupted", onExecutionInterrupted); clearInterval(hardwareTimer); clearTimeout(imageGenerationTimer); save(); root.remove(); node._xmjmoss = null; };
+    q("[data-close]").onclick = () => { if (running) { save(); root.remove(); return; } releaseHistoryWidget(); previewResizeObserver.disconnect(); api.removeEventListener?.("progress", onSamplingProgress); api.removeEventListener?.("execution_success", onExecutionSuccess); api.removeEventListener?.("executed", onExecutionSuccess); api.removeEventListener?.("execution_interrupted", onExecutionInterrupted); clearInterval(hardwareTimer); clearTimeout(imageGenerationTimer); save(); root.remove(); node._xmjmoss = null; };
     api.addEventListener?.("progress", onSamplingProgress);
     api.addEventListener?.("execution_success", onExecutionSuccess);
     api.addEventListener?.("executed", onExecutionSuccess);

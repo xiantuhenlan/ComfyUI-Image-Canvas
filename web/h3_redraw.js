@@ -39,7 +39,7 @@ export function routeH3Redraw(result,node,page) {
     const condition=output[String(plan.conditioningNodeId)];
     if(!condition||!sampler||!save)throw new Error('请加载带 H3 高清重绘分支的配套工作流');
     condition.inputs.megapixels=plan.megapixels;
-    sampler.inputs.seed=plan.seed;
+    if (!Array.isArray(sampler.inputs.seed)) sampler.inputs.seed=plan.seed;
     // The native H3 edit path starts from its empty image latent and anchors
     // the source through minimax_refs, rather than a low-denoise img2img pass.
     sampler.inputs.positive=[String(plan.conditioningNodeId),0];
@@ -48,7 +48,7 @@ export function routeH3Redraw(result,node,page) {
     save.inputs.filename_prefix='图片画布/放大/放大';
     delete output[String(plan.optimizerNodeId)];
     const serialized=result.workflow?.nodes?.find(n=>String(n.id)===String(plan.samplerNodeId));
-    if(serialized?.widgets_values){serialized.widgets_values[0]=plan.seed;serialized.widgets_values[1]='fixed';}
+    if(serialized?.widgets_values && !Array.isArray(sampler.inputs.seed)){serialized.widgets_values[0]=plan.seed;serialized.widgets_values[1]='fixed';}
     const referenceNode=result.workflow?.nodes?.find(n=>String(n.id)===String(plan.conditioningNodeId));
     if(referenceNode?.widgets_values)referenceNode.widgets_values[0]=plan.megapixels;
 }
