@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-image-canvas"
-version = "0.1.02"
-description = "Independent Image Canvas for MOSS/Krea2 and H3 image workflows"
+version = "0.1.03"
+description = "Image workbenches for MOSS/Krea2, H3, Ideogram 4.6, Ming and SenseNova"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"

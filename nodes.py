@@ -2,6 +2,7 @@ from comfy_api.latest import io
 from comfy_execution.graph import ExecutionBlocker
 from .moss_backend import XiantuMossKrea2Workbench, _normalize_state, _wash_request
 from .h3_backend import ComfyUIH3ImageWorkbench, _active_task
+from .model_workbenches import WORKBENCHES
 from .h3_redraw import XiantuH3ImageRedrawConditioning
 
 _MISSING = object()
@@ -55,5 +56,9 @@ class XiantuMJAllInOneWorkbench:
 
 NODE_CLASS_MAPPINGS = {"XiantuMJAllInOneWorkbench": XiantuMJAllInOneWorkbench,
     "XiantuH3ImageRedrawConditioning": XiantuH3ImageRedrawConditioning}
-NODE_DISPLAY_NAME_MAPPINGS = {"XiantuMJAllInOneWorkbench": "图片画布",
+NODE_DISPLAY_NAME_MAPPINGS = {"XiantuMJAllInOneWorkbench": "闲兔moss+kr2工作台",
     "XiantuH3ImageRedrawConditioning": "闲兔 H3 高清重绘参考条件"}
+
+for cls, display_name in WORKBENCHES.items():
+    NODE_CLASS_MAPPINGS[cls.__name__] = cls
+    NODE_DISPLAY_NAME_MAPPINGS[cls.__name__] = display_name

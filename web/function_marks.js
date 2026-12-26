@@ -1,3 +1,4 @@
+import { editText } from "./model_studio.js";
 import { app } from "../../scripts/app.js";
 import { h3BranchNodeIds } from "./branch_scope.js";
 
@@ -53,9 +54,16 @@ function changeMode(nodes, owner, mode) {
     graph.afterChange?.();changed(graph);
 }
 function chooseTag(node,owner,category) {
-    const current=readFunctionTag(node,owner), label=category==="custom"?window.prompt("标注名称",current?.label||""):"";
-    if(category==="custom"&&label===null)return;
-    writeFunctionTag(node,owner,{category,label,note:current?.note||""});
+    const current=readFunctionTag(node,owner);
+    const set=label=>writeFunctionTag(node,owner,{category,label,note:current?.note||""});
+    if(category!=="custom"){set("");return;}
+    document.querySelector(".xt-tag-edit")?.remove();
+    const host=document.createElement("div");
+    host.className="xt-tag-edit";
+    document.body.append(host);
+    editText(host,"标注名称",current?.label||"",set);
+    const observer=new MutationObserver(()=>{if(!host.childElementCount){observer.disconnect();host.remove();}});
+    observer.observe(host,{childList:true});
 }
 function nodeMenu(node,owner) {
     const current=readFunctionTag(node,owner);

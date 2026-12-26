@@ -3,9 +3,9 @@
   "pluginId": "comfyui-image-canvas",
   "name": "ComfyUI-Image-Canvas",
   "display_name": "图片画布",
-  "version": "0.1.02",
+  "version": "0.1.03",
   "channel": "stable",
-  "description": "独立图片工作台：MOSS与Krea2双采、H3-IMAGE编辑分别使用完整工作台页面。",
+  "description": "独立图片工作台，支持 MOSS + Krea2、H3 编辑、Ideogram 4.6、Ming 和 SenseNova。",
   "changelog": "CHANGELOG.md",
   "requiredPlugins": [
     "ComfyUI-Character-Multiview-Workbench"

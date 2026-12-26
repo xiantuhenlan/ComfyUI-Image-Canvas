@@ -38,7 +38,8 @@ function openPage(node, page) {
     selector.onchange=()=>{
         if (/停止/.test(root.querySelector("[data-generate]")?.textContent || "")) {
             selector.value=page;
-            window.alert("请先停止当前任务，再切换工作台页面");
+            const status=root.querySelector("[data-status]");
+            if(status)status.textContent="请先停止当前任务，再切换工作台页面";
             return;
         }
         const next=selector.value;
@@ -92,7 +93,7 @@ app.registerExtension({
             w.serializeValue=async()=>w.value;
             if(w.element)w.element.style.display="none";
         }
-        node.addWidget("button","打开图片画布",null,()=>openPage(node,widget(node,"page")?.value || "MOSS"),{serialize:false});
+        node.addWidget("button","打开闲兔moss+kr2工作台",null,()=>openPage(node,widget(node,"page")?.value || "MOSS"),{serialize:false});
         node.setSize?.([470,Math.max(240,(node.outputs?.length||0)*20+64)]);
     },
 });
